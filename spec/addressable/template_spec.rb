@@ -709,6 +709,52 @@ describe Addressable::Template do
     end
   end
 
+  describe "matching text in braces that isn't an expression" do
+    it "raises when matching braces that don't start an expression" do
+      ["x{a.*}/{var}", "x{a(}/{var}"].each do |pattern|
+        template = Addressable::Template.new(pattern)
+        expect { template.extract("x{a.*}/value") }.to raise_error(
+          Addressable::Template::InvalidTemplateError,
+          /Invalid template expression "\{a[.(]\*?\}" at position 1/
+        )
+      end
+    end
+
+    it "raises for templates that would match in polynomial time" do
+      [
+        "x{}/{year}-{month}-{day}", "x{}{a,b}{c,d}{e,f}", "x{}{a*}{.a*,b*,c}"
+      ].each do |pattern|
+        template = Addressable::Template.new(pattern)
+        expect { template.match("x" + "-" * 1000) }.to raise_error(
+          Addressable::Template::InvalidTemplateError,
+          /Invalid template expression "\{\}" at position 1/
+        )
+      end
+    end
+
+    it "matches encoded braces as literal text" do
+      template = Addressable::Template.new("x%7Ba%7D/{var}")
+      expect(template.extract("x%7Ba%7D/value")).to eq("var" => "value")
+      expect(template.extract("x{a}/value")).to eq(nil)
+    end
+
+    it "raises when matching before looking at the URI" do
+      template = Addressable::Template.new("x{a.*}/{id}")
+      error = Addressable::Template::InvalidTemplateError
+      expect { template.match("http://[") }.to raise_error(error)
+      expect { template.match("/\xA4".b) }.to raise_error(error)
+      expect { template.match(Addressable::URI.parse("/1")) }.to raise_error(error)
+      processor = Class.new { def self.match(name) ".*" end }
+      expect { template.extract("/1", processor) }.to raise_error(error)
+    end
+
+    it "still creates the template" do
+      template = Addressable::Template.new("x{a.*}/{var}")
+      expect(template.pattern).to eq("x{a.*}/{var}")
+      expect(template.variables).to eq(["var"])
+    end
+  end
+
   describe "extract" do
     let(:template) {
       Addressable::Template.new(
